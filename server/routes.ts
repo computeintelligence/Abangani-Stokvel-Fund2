@@ -62,6 +62,30 @@ function hashPassword(password: string): string {
   return crypto.createHash("sha256").update(salt + password).digest("hex");
 }
 
+/**
+ * Members type their number as 0676083942, 067 608 3942, +27676083942 or
+ * 0027676083942, so compare digits only.
+ */
+function normalizePhone(phone: string | undefined | null): string {
+  let digits = String(phone ?? "").replace(/\D/g, "");
+  if (digits.startsWith("0027")) digits = `0${digits.slice(4)}`;
+  else if (digits.startsWith("27") && digits.length === 11) digits = `0${digits.slice(2)}`;
+  return digits;
+}
+
+/** Finds a member whatever phone format they typed. */
+async function findMemberByPhone(phone: string) {
+  const normalized = normalizePhone(phone);
+  const candidates = Array.from(
+    new Set([String(phone ?? "").trim(), normalized, normalized ? `+27${normalized.replace(/^0/, "")}` : ""].filter(Boolean)),
+  );
+  for (const candidate of candidates) {
+    const member = await storage.getMemberByPhone(candidate);
+    if (member) return member;
+  }
+  return undefined;
+}
+
 const resetCodes = new Map<string, { code: string; expiresAt: number }>();
 
 function generateResetCode(): string {
@@ -294,7 +318,7 @@ export async function registerRoutes(
   app.post("/api/auth/login", async (req, res) => {
     try {
       const { phone, password } = req.body;
-      const member = await storage.getMemberByPhone(phone);
+      const member = await findMemberByPhone(phone);
       if (!member || member.password !== hashPassword(password)) {
         return res.status(401).json({ message: "Invalid phone number or password" });
       }
@@ -328,10 +352,10 @@ export async function registerRoutes(
       if (!phone || !email) {
         return res.status(400).json({ message: "Phone number and email are required" });
       }
-      const member = await storage.getMemberByPhone(phone);
-      if (member && member.email.toLowerCase() === email.toLowerCase()) {
+      const member = await findMemberByPhone(phone);
+      if (member && member.email.trim().toLowerCase() === String(email).trim().toLowerCase()) {
         const code = generateResetCode();
-        storeResetCode(`member:${phone}`, code);
+        storeResetCode(`member:${normalizePhone(phone)}`, code);
         sendPasswordResetEmail(member.fullName, member.email, code).catch(console.error);
       }
       res.json({ message: "If an account exists with that phone and email, a reset code has been sent" });
@@ -349,10 +373,10 @@ export async function registerRoutes(
       if (newPassword.length < 6) {
         return res.status(400).json({ message: "Password must be at least 6 characters" });
       }
-      if (!validateResetCode(`member:${phone}`, code)) {
+      if (!validateResetCode(`member:${normalizePhone(phone)}`, code)) {
         return res.status(400).json({ message: "Invalid or expired reset code" });
       }
-      const member = await storage.getMemberByPhone(phone);
+      const member = await findMemberByPhone(phone);
       if (!member) {
         return res.status(404).json({ message: "Member not found" });
       }
