@@ -1,48 +1,8 @@
-import { google } from 'googleapis';
-
-// Gmail integration via Replit connection
-let connectionSettings: any;
-
-async function getAccessToken() {
-  if (connectionSettings && connectionSettings.settings.expires_at && new Date(connectionSettings.settings.expires_at).getTime() > Date.now()) {
-    return connectionSettings.settings.access_token;
-  }
-
-  const hostname = process.env.REPLIT_CONNECTORS_HOSTNAME;
-  const xReplitToken = process.env.REPL_IDENTITY
-    ? 'repl ' + process.env.REPL_IDENTITY
-    : process.env.WEB_REPL_RENEWAL
-    ? 'depl ' + process.env.WEB_REPL_RENEWAL
-    : null;
-
-  if (!xReplitToken) {
-    throw new Error('X_REPLIT_TOKEN not found for repl/depl');
-  }
-
-  connectionSettings = await fetch(
-    'https://' + hostname + '/api/v2/connection?include_secrets=true&connector_names=google-mail',
-    {
-      headers: {
-        'Accept': 'application/json',
-        'X_REPLIT_TOKEN': xReplitToken
-      }
-    }
-  ).then(res => res.json()).then(data => data.items?.[0]);
-
-  const accessToken = connectionSettings?.settings?.access_token || connectionSettings.settings?.oauth?.credentials?.access_token;
-
-  if (!connectionSettings || !accessToken) {
-    throw new Error('Gmail not connected');
-  }
-  return accessToken;
-}
-
-async function getUncachableGmailClient() {
-  const accessToken = await getAccessToken();
-  const oauth2Client = new google.auth.OAuth2();
-  oauth2Client.setCredentials({ access_token: accessToken });
-  return google.gmail({ version: 'v1', auth: oauth2Client });
-}
+// Transactional email delivery via Resend (https://resend.com)
+const RESEND_API_URL = 'https://api.resend.com/emails';
+const FROM_EMAIL = process.env.RESEND_FROM_EMAIL || 'noreply@abanganistokvelfund.co.za';
+const FROM_NAME = 'Abangani Stokvel Fund';
+const REPLY_TO_EMAIL = 'abanganinsgroup@gmail.com';
 
 async function generateEmailContent(prompt: string): Promise<string> {
   const apiKey = process.env.TOGETHER_API_KEY;
@@ -117,17 +77,36 @@ function createHtmlEmail(body: string, preheader: string = ''): string {
 }
 
 async function sendEmail(to: string, subject: string, htmlBody: string) {
-  try {
-    const gmail = await getUncachableGmailClient();
-    const raw = Buffer.from(
-      `To: ${to}\r\nSubject: ${subject}\r\nContent-Type: text/html; charset=utf-8\r\nMIME-Version: 1.0\r\n\r\n${htmlBody}`
-    ).toString('base64url');
+  const apiKey = process.env.RESEND_API_KEY;
+  if (!apiKey) {
+    console.error(`RESEND_API_KEY not set, cannot send email to ${to}: ${subject}`);
+    return;
+  }
 
-    await gmail.users.messages.send({
-      userId: 'me',
-      requestBody: { raw },
+  try {
+    const response = await fetch(RESEND_API_URL, {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: `${FROM_NAME} <${FROM_EMAIL}>`,
+        to: [to],
+        reply_to: REPLY_TO_EMAIL,
+        subject,
+        html: htmlBody,
+      }),
     });
-    console.log(`Email sent to ${to}: ${subject}`);
+
+    if (!response.ok) {
+      const errorBody = await response.text();
+      console.error(`Failed to send email to ${to} (${response.status}):`, errorBody);
+      return;
+    }
+
+    const data: any = await response.json().catch(() => null);
+    console.log(`Email sent to ${to}: ${subject} (Resend id: ${data?.id ?? 'unknown'})`);
   } catch (error) {
     console.error(`Failed to send email to ${to}:`, error);
   }
