@@ -1,6 +1,7 @@
 import type { Express, Request, Response, NextFunction } from "express";
 import { createServer, type Server } from "http";
 import session from "express-session";
+import { createSessionStore } from "./session-store";
 import multer from "multer";
 import path from "path";
 import fs from "fs";
@@ -118,6 +119,7 @@ export async function registerRoutes(
   app.use(
     session({
       secret: process.env.SESSION_SECRET!,
+      store: createSessionStore(),
       resave: false,
       saveUninitialized: false,
       cookie: {

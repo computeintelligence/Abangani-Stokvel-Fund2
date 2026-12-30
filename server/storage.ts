@@ -1,4 +1,5 @@
 import crypto from "crypto";
+import { SupabaseStorage } from "./supabase-storage";
 import type {
   Member,
   InsertMember,
@@ -414,4 +415,12 @@ export class InMemoryStorage implements IStorage {
   }
 }
 
-export const storage = new InMemoryStorage();
+const supabaseUrl = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL;
+const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+if (!supabaseUrl || !supabaseServiceKey) {
+  console.warn("Supabase is not configured — using in-memory storage; data will reset on restart.");
+}
+
+export const storage: IStorage =
+  supabaseUrl && supabaseServiceKey ? new SupabaseStorage(supabaseUrl, supabaseServiceKey) : new InMemoryStorage();
